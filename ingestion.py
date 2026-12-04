@@ -97,6 +97,109 @@ def is_figure_page(page: pymupdf.Page, clean_md: str) -> bool:
     return len(body) < FIGURE_MAX_BODY_CHARS and has_graphics
 
 
+# % partie 1c : decoupage en passages sans casser les tableaux
+CHUNK_SIZE = 1400
+TEXT_SPLITTER = RecursiveCharacterTextSplitter(
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=220,
+    separators=["\n## ", "\n### ", "\n\n", "\n", " "],
+)
+TABLE_SEPARATOR_RE = re.compile(r"\|?(\s*:?-{3,}:?\s*\|)+\s*:?-*\s*")
+
+
+def split_blocks(md_text: str) -> list[tuple[str, str]]:
+    """Cut the page into ("table", ...) and ("text", ...) blocks, in reading order."""
+    blocks, buf, in_table = [], [], False
+    for line in md_text.splitlines():
+        is_row = line.lstrip().startswith("|")
+        if is_row != in_table and buf:
+            blocks.append(("table" if in_table else "text", "\n".join(buf).strip()))
+            buf = []
+        in_table = is_row
+        buf.append(line)
+    if buf:
+        blocks.append(("table" if in_table else "text", "\n".join(buf).strip()))
+    return [(kind, b) for kind, b in blocks if b]
+
+
+def fill_down_first_column(table: str) -> str:
+    """'||LITERS|181,283|' under '|USABLE FUEL|U.S. GALLONS|...' gets 'USABLE FUEL' back."""
+    out, previous = [], ""
+    for line in table.splitlines():
+        row = line.strip()
+        # Remove exactly one border pipe on each side ("||LITERS|" keeps its empty 1st cell)
+        row = row[1:] if row.startswith("|") else row
+        row = row[:-1] if row.endswith("|") else row
+        cells = row.split("|")
+        if TABLE_SEPARATOR_RE.fullmatch(line.strip()) or len(cells) < 2:
+            out.append(line)
+            continue
+        if cells[0].strip():
+            previous = cells[0]
+        elif previous:
+            cells[0] = previous
+            line = "|" + "|".join(cells) + "|"
+        out.append(line)
+    return "\n".join(out)
+
+
+def split_table(table: str, max_chars: int = CHUNK_SIZE) -> list[str]:
+    """Keep a table whole; if too long, cut between rows and repeat the header row."""
+    table = fill_down_first_column(table)
+    if len(table) <= max_chars:
+        return [table]
+    lines = table.splitlines()
+    n_head = 2 if len(lines) > 1 and TABLE_SEPARATOR_RE.fullmatch(lines[1].strip()) else 1
+    header, rows = lines[:n_head], lines[n_head:]
+
+    pieces, current = [], []
+    for row in rows:
+        if current and len("\n".join(header + current + [row])) > max_chars:
+            pieces.append("\n".join(header + current))
+            current = []
+        current.append(row)
+    if current:
+        pieces.append("\n".join(header + current))
+    return pieces
+
+
+def ends_with_heading(text: str) -> str:
+    """Return the trailing heading lines of a chunk (to move them to the next one)."""
+    lines = text.rstrip().splitlines()
+    tail = []
+    while lines and (HEADING_RE.match(lines[-1]) or not lines[-1].strip()):
+        tail.insert(0, lines.pop())
+    return "\n".join(tail).strip() if any(l.strip() for l in tail) else ""
+
+
+def chunk_page(md_text: str, max_chars: int = CHUNK_SIZE) -> list[str]:
+    """Split one page into passages: tables are never cut without their header."""
+    pieces = []
+    for kind, block in split_blocks(md_text):
+        if kind == "table":
+            pieces.extend(split_table(block, max_chars))
+        else:
+            pieces.extend(TEXT_SPLITTER.split_text(block))
+
+    # Pack small consecutive pieces together, up to max_chars
+    chunks, current = [], ""
+    for piece in pieces:
+        if current and len(current) + len(piece) + 2 > max_chars:
+            # Do not leave a heading alone at the end of a chunk: it belongs to what follows
+            tail = ends_with_heading(current)
+            if tail:
+                current = current.rstrip()[: -len(tail)].rstrip()
+                piece = f"{tail}\n\n{piece}"  # may slightly exceed max_chars: acceptable
+            if current:
+                chunks.append(current)
+            current = piece
+        else:
+            current = f"{current}\n\n{piece}" if current else piece
+    if current:
+        chunks.append(current)
+    return [c.strip() for c in chunks if c.strip()]
+
+
 def document_revision(doc: pymupdf.Document) -> str:
     """Fallback revision read on the first pages (cover / revision record)."""
     for i in range(min(3, len(doc))):
@@ -171,12 +274,6 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
         m.get("doc_hash") for m in existing_meta if m and m.get("doc_hash")
     }
 
-    splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1400,
-        chunk_overlap=220,
-        separators=["\n## ", "\n### ", "\n\n", "\n", " "],
-    )
-
     indexed_names = []
 
     for uf in uploaded_files:
@@ -224,7 +321,7 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                         f"available as text. Refer to the figure on page {printed}."
                     )
 
-                raw_chunks = splitter.split_text(md_text)
+                raw_chunks = chunk_page(md_text)
 
                 chunks, sections = [], []
                 for raw in raw_chunks:

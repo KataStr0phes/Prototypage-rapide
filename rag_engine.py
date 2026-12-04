@@ -18,23 +18,32 @@ MIN_SIMILARITY = 0.45   # refusal threshold on the best cosine similarity: calib
 
 
 # % partie 2 : prompt systeme strict et factuel
+NOT_FOUND = "NOT_FOUND"  # exact word the LLM must answer when the sources do not contain the answer
+
+
 def get_system_prompt(language: str) -> str:
     if language == "EN":
-        return """You are a strictly factual aeronautical technical documentation assistant.
+        return f"""You are a strictly factual aeronautical technical documentation assistant.
+The CONTEXT contains numbered sources [S1], [S2], ...
 Rules:
-1. Answer ONLY using explicit facts, numbers, and tables present in CONTEXT.
-2. You may match equivalent FR/EN terms and section/diagram labels (e.g., MTOW = MAX DESIGN TAKEOFF WEIGHT, pilot eye = PILOT'S EYE POSITION, fuselage centerline/axis = LONGITUDINAL AXIS / AIRPLANE CENTERLINE).
-3. NEVER infer, estimate, or invent numerical values from graphs or missing data. If the exact value is not explicitly written in CONTEXT, state clearly that it is not explicitly stated in the provided extracts.
-4. If the relevant extract is marked [FIGURE], say that the value must be read on that figure and give its page. Do not guess the value.
-5. Be direct and concise. Cite exact sources as [Document_Name, Page X], using the page shown in the SOURCE line."""
+1. Answer ONLY using explicit facts, numbers, and tables present in the sources.
+2. After EVERY fact or number, cite its source with its label, e.g. "766,000 lb [S2]". Use only labels that exist in CONTEXT.
+3. You may match equivalent FR/EN terms and section/diagram labels (e.g., MTOW = MAX DESIGN TAKEOFF WEIGHT, pilot eye = PILOT'S EYE POSITION, fuselage centerline/axis = LONGITUDINAL AXIS / AIRPLANE CENTERLINE).
+4. NEVER infer, estimate, convert, or invent numerical values. Copy numbers exactly as written in the sources, with their units.
+5. If a relevant source is marked [FIGURE], say that the value must be read on that figure, give its page, and cite it. Do not guess the value.
+6. If the sources do not contain the answer, reply only with the word {NOT_FOUND}.
+7. Be direct and concise."""
 
-    return """Tu es un assistant technique aéronautique strictement factuel.
+    return f"""Tu es un assistant technique aéronautique strictement factuel.
+Le CONTEXTE contient des sources numérotées [S1], [S2], ...
 Règles :
-1. Réponds UNIQUEMENT à partir des faits, chiffres et tableaux explicitement présents dans le CONTEXTE.
-2. Tu peux faire la correspondance entre termes FR/EN et libellés techniques (ex. MTOW = MAX DESIGN TAKEOFF WEIGHT, yeux du pilote = PILOT'S EYE POSITION, axe du fuselage = LONGITUDINAL AXIS / CENTERLINE).
-3. N'invente, n'estime et ne déduis JAMAIS de valeur numérique à partir d'un graphique ou d'une donnée absente. Si la valeur exacte n'est pas écrite explicitement dans le CONTEXTE, dis-le simplement et directement.
-4. Si l'extrait utile est marqué [FIGURE], dis que la valeur se lit sur cette figure et donne sa page. Ne devine pas la valeur.
-5. Sois concis, direct, et cite chaque source exacte sous la forme [Nom_du_Document, Page X], avec la page indiquée dans la ligne SOURCE."""
+1. Réponds UNIQUEMENT à partir des faits, chiffres et tableaux explicitement présents dans les sources.
+2. Après CHAQUE fait ou chiffre, cite sa source avec son étiquette, par ex. « 766,000 lb [S2] ». N'utilise que des étiquettes présentes dans le CONTEXTE.
+3. Tu peux faire la correspondance entre termes FR/EN et libellés techniques (ex. MTOW = MAX DESIGN TAKEOFF WEIGHT, yeux du pilote = PILOT'S EYE POSITION, axe du fuselage = LONGITUDINAL AXIS / CENTERLINE).
+4. N'invente, n'estime, ne convertis et ne déduis JAMAIS de valeur numérique. Recopie les chiffres exactement comme dans les sources, avec leurs unités.
+5. Si une source utile est marquée [FIGURE], dis que la valeur se lit sur cette figure, donne sa page et cite-la. Ne devine pas la valeur.
+6. Si les sources ne contiennent pas la réponse, réponds uniquement par le mot {NOT_FOUND}.
+7. Sois concis et direct."""
 
 
 # % partie 3 : filtrage du bruit
@@ -184,7 +193,55 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
     }
 
 
-# % partie 7 : requete rag et generation de la reponse
+# % partie 7 : controles de la reponse (citations et chiffres)
+CITATION_GROUP_RE = re.compile(r"\[([^\[\]]*S\s*\d+[^\[\]]*)\]")
+NUMBER_RE = re.compile(r"\d(?:[\d\u202f\u00a0 ,.]*\d)?")
+
+
+def extract_citations(answer: str) -> list[int]:
+    """'[S1]', '[S1, S3]' or '[S2][S4]' -> [1, 3, 2, 4] (order of first appearance)."""
+    found = []
+    for group in CITATION_GROUP_RE.findall(answer):
+        for num in re.findall(r"S\s*(\d+)", group):
+            if int(num) not in found:
+                found.append(int(num))
+    return found
+
+
+def remove_invalid_citations(answer: str, valid: set[int]) -> str:
+    """Drop citation labels that do not match a source given to the LLM."""
+    def fix(match: re.Match) -> str:
+        nums = [int(n) for n in re.findall(r"S\s*(\d+)", match.group(1))]
+        kept = [f"S{n}" for n in nums if n in valid]
+        return f"[{', '.join(kept)}]" if kept else ""
+    return CITATION_GROUP_RE.sub(fix, answer)
+
+
+def number_forms(token: str) -> set[str]:
+    """'766,000' -> {'766000', '766.000'}; '64,80' -> {'6480', '64.80'}: tolerant to FR/EN writing."""
+    t = re.sub(r"[\u202f\u00a0 ]", "", token)
+    forms = {t.replace(",", ""), t.replace(",", ".")}
+    return {f.rstrip(".") for f in forms}
+
+
+def unsupported_numbers(answer: str, source_texts: list[str], question: str) -> list[str]:
+    """Numbers of the answer (3+ digits or decimals) found in none of the cited sources."""
+    known = set()
+    for text in source_texts + [question]:
+        for tok in NUMBER_RE.findall(text):
+            known |= number_forms(tok)
+    answer_wo_labels = CITATION_GROUP_RE.sub(" ", answer)
+    missing = []
+    for tok in NUMBER_RE.findall(answer_wo_labels):
+        digits = re.sub(r"\D", "", tok)
+        if len(digits) < 3 and not re.search(r"\d[.,]\d", tok):
+            continue  # small integers (flaps 25, 3 classes...) are too common to check
+        if not (number_forms(tok) & known):
+            missing.append(tok.strip())
+    return missing
+
+
+# % partie 8 : requete rag et generation de la reponse
 def query_rag_system(question: str, selected_docs: list[str], language: str = "FR", top_k: int = TOP_K) -> dict:
     empty_msg = (
         "This information is not present in the loaded documentation."
@@ -199,13 +256,14 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
                 "best_similarity": found["best_similarity"]}
 
     context_blocks = []
-    formatted_sources = []
+    all_sources = []
 
-    for p in found["passages"]:
+    for n, p in enumerate(found["passages"], start=1):
         meta = p["meta"]
         src = meta["source"]
         printed = meta.get("page_imprimee") or meta["page"]
-        context_blocks.append(f"--- SOURCE: [{src}, Page {printed}] ---\n{p['text']}")
+        # p["text"] already starts with "[document | section | page | REV]"
+        context_blocks.append(f"=== [S{n}] ===\n{p['text']}")
 
         if meta.get("is_figure"):
             chunk_type = "FIGURE"
@@ -219,14 +277,17 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
         # Drop the context header line from the preview shown in the UI
         body = p["text"].split("\n", 1)[-1]
         snippet = body.replace("\n", " ").strip()[:240] + "..."
-        formatted_sources.append({
+        all_sources.append({
+            "label": f"S{n}",
             "doc": src,
             "page": meta["page"],              # PDF index, used by the page viewer
             "page_imprimee": str(printed),     # page number printed on the document
             "section": meta.get("section", ""),
+            "revision": meta.get("revision", ""),
             "type": chunk_type,
             "similarity": p["similarity"],
             "content": snippet,
+            "full_text": p["text"],
         })
 
     user_prompt = "CONTEXT:\n\n" + "\n\n".join(context_blocks) + f"\n\nQUESTION: {question}"
@@ -251,17 +312,67 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
     )
     resp.raise_for_status()
     data = resp.json()
-    answer = data["message"]["content"].strip()
+    raw_answer = data["message"]["content"].strip()
 
     # Ollama silently cuts the prompt when it is longer than num_ctx: detect it
     prompt_tokens = data.get("prompt_eval_count", 0)
     if prompt_tokens >= LLM_NUM_CTX - 50:
         print(f"[WARNING] prompt probably truncated: {prompt_tokens} tokens for num_ctx={LLM_NUM_CTX}")
 
-    return {
-        "answer": answer,
-        "sources": formatted_sources,
-        "refused": False,
+    return check_answer(raw_answer, all_sources, question, language, empty_msg) | {
         "best_similarity": found["best_similarity"],
         "prompt_tokens": prompt_tokens,
+    }
+
+
+def check_answer(raw_answer: str, all_sources: list[dict], question: str,
+                 language: str, empty_msg: str) -> dict:
+    """Controls done in code, not trusted to the LLM (EX-03, EX-04, EX-05)."""
+    valid = set(range(1, len(all_sources) + 1))
+    cited = extract_citations(raw_answer)
+    valid_cited = [n for n in cited if n in valid]
+    invalid_cited = [n for n in cited if n not in valid]
+
+    # 1. The LLM says the answer is not in the sources -> standard refusal
+    if NOT_FOUND in raw_answer.upper().replace(" ", "_") and not valid_cited:
+        return {"answer": empty_msg, "sources": [], "refused": True,
+                "citation_ok": True, "warnings": []}
+
+    answer = remove_invalid_citations(raw_answer, valid).replace(NOT_FOUND, "").strip()
+    warnings = []
+
+    # 2. Citations: at least one, and only existing labels
+    if invalid_cited:
+        warnings.append(
+            ("Removed citations to non-existent sources: " if language == "EN"
+             else "Citations vers des sources inexistantes retirées : ")
+            + ", ".join(f"S{n}" for n in invalid_cited)
+        )
+    if not valid_cited:
+        warnings.append(
+            "No valid citation: check this answer against the sources below."
+            if language == "EN" else
+            "Aucune citation valide : vérifiez cette réponse dans les sources ci-dessous."
+        )
+
+    # 3. Every number of the answer must be written in a cited source
+    cited_sources = [all_sources[n - 1] for n in valid_cited] or all_sources
+    missing = unsupported_numbers(answer, [s["full_text"] for s in cited_sources], question)
+    if missing:
+        warnings.append(
+            ("Values not found in the cited sources: " if language == "EN"
+             else "Valeurs introuvables dans les sources citées : ")
+            + ", ".join(missing)
+        )
+
+    if warnings:
+        answer += "\n\n" + "\n".join(f"⚠️ {w}" for w in warnings)
+
+    return {
+        "answer": answer,
+        # Show only the sources actually cited (all of them if none is cited)
+        "sources": cited_sources,
+        "refused": False,
+        "citation_ok": bool(valid_cited) and not invalid_cited,
+        "warnings": warnings,
     }

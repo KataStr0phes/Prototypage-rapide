@@ -425,7 +425,7 @@ with chat_col:
                     for s_idx, src in enumerate(msg["sources"]):
                         st.markdown(
                             f"""<div class="source-card">
-                            <strong>📄 {src['doc']}</strong> — <em>{t['page']} {src.get('page_imprimee', src['page'])}</em>
+                            <strong>[{src.get('label', '')}] 📄 {src['doc']}</strong> — <em>{t['page']} {src.get('page_imprimee', src['page'])}</em>
                             <span class="source-badge">{src['type']}</span><br>
                             <small>{src['content']}</small>
                             </div>""",
