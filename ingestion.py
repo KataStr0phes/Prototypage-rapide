@@ -170,6 +170,65 @@ def split_table(table: str, max_chars: int = CHUNK_SIZE) -> list[str]:
     return pieces
 
 
+def split_row_labels(page: pymupdf.Page) -> list[list[str]]:
+    """Row labels written on several lines inside ONE merged cell, as PyMuPDF's table
+    detection sees them: 'MAX DESIGN\nTAKEOFF WEIGHT' spanning the POUNDS and KILOGRAMS rows."""
+    labels = []
+    try:
+        tables = page.find_tables().tables
+    except Exception:
+        return labels
+    for table in tables:
+        for row in table.extract():
+            cell = row[0] if row else None
+            if cell and "\n" in cell:
+                parts = [" ".join(p.split()) for p in cell.split("\n") if p.strip()]
+                # Word labels only: on page 7-20 the detection merges number cells
+                # ("6.0\n6.5\n7.0\n7.5"), which must not become one label
+                if 2 <= len(parts) <= 4 and all(re.search(r"[A-Za-z]{2}", p) for p in parts):
+                    labels.append(parts)
+    return labels
+
+
+def _first_cell(line: str) -> str | None:
+    row = line.strip()
+    if not row.startswith("|") or TABLE_SEPARATOR_RE.fullmatch(row):
+        return None
+    cell = row[1:].split("|")[0].replace("**", "").replace("<br>", " ")
+    return " ".join(cell.split())
+
+
+def merge_split_row_labels(md_text: str, labels: list[list[str]]) -> str:
+    """The markdown spreads the lines of a merged label over several rows:
+        |MAX DESIGN|POUNDS|766,000|...         <- says only "MAX DESIGN"
+        |TAKEOFF WEIGHT|KILOGRAMS|347,451|...
+    and the LLM picked the first "MAX DESIGN" row (taxi weight) for the takeoff weight.
+    Every row of such a label gets the full label: "MAX DESIGN TAKEOFF WEIGHT".
+    Rows are matched on their joined text (a cell may hold two lines: 'A<br>B')."""
+    lines = md_text.splitlines()
+    for parts in labels:
+        full = " ".join(parts)
+        i = 0
+        while i < len(lines):
+            joined, j = "", i
+            while j < len(lines):
+                cell = _first_cell(lines[j])
+                if not cell:
+                    break
+                joined = f"{joined} {cell}".strip()
+                if not full.startswith(joined):
+                    break
+                if joined == full:
+                    if j > i:  # only labels really split over 2 rows or more
+                        for k in range(i, j + 1):
+                            row = lines[k].strip()[1:]
+                            lines[k] = "|" + full + "|" + row.split("|", 1)[1]
+                    break
+                j += 1
+            i += 1
+    return "\n".join(lines)
+
+
 def ends_with_heading(text: str) -> str:
     """Return the trailing heading lines of a chunk (to move them to the next one)."""
     lines = text.rstrip().splitlines()
@@ -480,6 +539,8 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                 page = doc[page_num - 1]
                 margins = read_page_margins(page)
                 md_text = strip_margins(page_data["text"], margins)
+                if "|" in md_text:  # tables: repair labels split over several rows
+                    md_text = merge_split_row_labels(md_text, split_row_labels(page))
                 image_paths = extract_page_images(doc, page_num - 1, doc_prefix)
 
                 if not md_text:

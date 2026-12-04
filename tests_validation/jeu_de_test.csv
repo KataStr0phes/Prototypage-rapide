@@ -2,7 +2,7 @@ id;type;langue;question;elements_attendus;pages_attendues;section;document;revis
 T01;tableau;EN;What is the maximum design takeoff weight of the 777-300ER?;775,000 OR 351,534;2-2;2.1.1;777test.pdf;G;non;775,000 lb (351,534 kg)
 T02;tableau;FR;Quelle est la masse maximale au décollage du 777-200LR ?;766,000 OR 347,451;2-2;2.1.1;777test.pdf;G;non;766 000 lb (347 451 kg)
 T03;tableau;EN;What is the maximum design landing weight of the 777F?;575,000 OR 260,815;2-2;2.1.1;777test.pdf;G;non;575,000 lb (260,815 kg)
-T04;tableau;FR;Quelle est la masse maximale sans carburant (zero fuel weight) du 777-300ER ?;524,000 OR 237,682;2-2;2.1.1;777test.pdf;G;non;524 000 lb (237 682 kg)
+T04;tableau;FR;Quelle est la masse maximale sans carburant (zero fuel weight) du 777-300ER ?;524,000 OR 237,682;2-2|3-3;2.1.1;777test.pdf;G;non;524 000 lb (237 682 kg)
 T05;tableau;EN;What is the maximum design taxi weight of the 777-200LR?;768,000 OR 348,358;2-2|7-5|1-3;2.1.1;777test.pdf;G;non;768,000 lb (348,358 kg)
 T06;tableau;EN;What is the usable fuel capacity in liters?;181,283;2-2;2.1.1;777test.pdf;G;non;181,283 L (identique pour les 3 modèles)
 T07;tableau;FR;Quelle est la quantité de carburant utilisable en kilogrammes ?;145,570;2-2;2.1.1;777test.pdf;G;non;145 570 kg (identique pour les 3 modèles)
