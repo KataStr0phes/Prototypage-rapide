@@ -270,23 +270,20 @@ def remove_document(collection, doc_id: str) -> None:
 
 
 # % partie 1e : lecture des figures par un modele de vision local
-VLM_PROMPT = """You are transcribing one page of an aircraft technical manual for a search index.
+# v1 guessed names ("Height" for a horizontal dimension), v2 invented dimension ends, looped and
+# copied the example value onto a chart. The 7B model reads printed text well, but cannot say
+# reliably what a dimension measures: v3 only asks it to COPY printed text.
+VLM_PROMPT = """Copy the text printed on this page of an aircraft technical manual.
 Page title: {title}
 
-Transcribe ONLY what is written on the image. Do not compute, convert or guess anything.
-1. Dimensioned drawing: for EVERY dimension value printed on the drawing, write one line:
-   "- <view>, from <start point> to <end point>: <value exactly as written>"
-   Example: "- Front view, from left wingtip to right wingtip: 212 FT 7 IN (64.80 M)".
-   <view> is top view, side view, front view or rear view.
-   Describe the start and end points only by the parts of the airplane that the dimension line touches.
-   NEVER use words such as span, length, height, width or track unless they are printed on the drawing.
-   If you cannot see where a dimension line ends, write "- <view>, ends unclear: <value>".
-   Before answering, check that every value printed on the drawing is in your list, once.
-2. Chart with curves: give the title, the axis names and units, the legend entries and the notes
-   written on it. Do NOT read values from the curves.
-3. Table: transcribe it as a markdown table.
-4. Copy every other text label and note. Ignore the graphic scale bar. Do not write empty items.
-Answer in English, as a short markdown list, without introduction."""
+Rules:
+- Copy ONLY text that is printed on the image, exactly as printed. Do not describe the drawing.
+- Dimension values: list each value printed on the drawing once, as printed, without saying what it measures.
+- Charts: copy the title, axis titles, legend and notes. Never read values from the curves.
+- Tables: copy them as markdown tables.
+- Never repeat a line. Ignore the graphic scale bar.
+Answer as a markdown list, without introduction."""
+VLM_MAX_LINES = 60  # safety net against repetition loops
 
 
 def vlm_available() -> bool:
@@ -315,12 +312,27 @@ def describe_figure(page: pymupdf.Page, title: str) -> str:
             }],
             "stream": False,
             "keep_alive": "2m",
-            "options": {"temperature": 0.0, "num_ctx": 8192},
+            # num_predict stops a repetition loop (v2 looped until the context was full)
+            "options": {"temperature": 0.0, "num_ctx": 8192, "num_predict": 800, "repeat_penalty": 1.2},
         },
         timeout=300,
     )
     resp.raise_for_status()
-    return resp.json()["message"]["content"].strip()
+    return clean_transcription(resp.json()["message"]["content"])
+
+
+def clean_transcription(text: str) -> str:
+    """Drop repeated lines and cut overly long outputs (repetition loops)."""
+    seen, kept = set(), []
+    for line in text.strip().splitlines():
+        key = " ".join(line.lower().split())
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        kept.append(line.rstrip())
+        if len(kept) >= VLM_MAX_LINES:
+            break
+    return "\n".join(kept)
 
 
 def vlm_cache_path(doc_hash: str) -> str:
@@ -492,8 +504,9 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                 if figure and transcription:
                     # Text read on the image by the vision model: useful, but may contain errors
                     md_text += (
-                        f"\n\n[FIGURE TRANSCRIPTION] Automatic reading of the figure on page "
-                        f"{printed} by a vision model. Values must be checked on the figure.\n"
+                        f"\n\n[FIGURE TEXT] Text printed on the figure on page {printed}, copied by a "
+                        f"vision model. What each dimension value measures is NOT stated here: "
+                        f"it must be read on the figure.\n"
                         f"{transcription}"
                     )
                 elif figure:
