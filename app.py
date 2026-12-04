@@ -425,14 +425,14 @@ with chat_col:
                     for s_idx, src in enumerate(msg["sources"]):
                         st.markdown(
                             f"""<div class="source-card">
-                            <strong>📄 {src['doc']}</strong> — <em>{t['page']} {src['page']}</em>
+                            <strong>📄 {src['doc']}</strong> — <em>{t['page']} {src.get('page_imprimee', src['page'])}</em>
                             <span class="source-badge">{src['type']}</span><br>
                             <small>{src['content']}</small>
                             </div>""",
                             unsafe_allow_html=True
                         )
                         if st.button(
-                            t["open_page_btn"].format(src["doc"], src["page"]),
+                            t["open_page_btn"].format(src["doc"], src.get("page_imprimee", src["page"])),
                             key=f"cit_btn_{m_idx}_{s_idx}"
                         ):
                             st.session_state.active_citation = {"doc": src["doc"], "page": src["page"]}
