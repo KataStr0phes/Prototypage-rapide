@@ -29,9 +29,17 @@ def number_forms_in(text: str) -> set[str]:
     return forms
 
 
+def answer_text(answer: str) -> str:
+    """The answer without the citation labels ([S3] is not the value 3) and without the
+    warnings added by the code (they quote values, sometimes the wrong ones)."""
+    lines = [l for l in answer.splitlines() if not l.lstrip().startswith("⚠️")]
+    return r.CITATION_GROUP_RE.sub(" ", "\n".join(lines))
+
+
 def element_present(element: str, answer: str) -> bool:
     """An expected element is in the answer. 'a OR b' accepts either alternative.
     Pure numbers are compared whatever the writing (775,000 = 775 000 = 775000)."""
+    answer = answer_text(answer)
     for alt in element.split(" OR "):
         alt = alt.strip()
         if re.fullmatch(r"[\d\s,.]+", alt):
