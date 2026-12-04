@@ -4,6 +4,7 @@ import json
 import base64
 import shutil
 import hashlib
+import time
 from collections import Counter
 import requests
 import pymupdf
@@ -20,6 +21,7 @@ ENABLE_VLM = True
 VLM_MODEL = "qwen2.5vl:7b"      # Apache 2.0 licence
 VLM_DPI = 150                   # resolution of the page image sent to the model
 VLM_CACHE_DIR = "./data/vlm_cache"  # transcriptions are kept: re-indexing does not redo them
+MD_CACHE_DIR = "./data/md_cache"    # PDF read by pymupdf4llm, kept per file: the slowest step
 
 CHROMA_PATH = "./chroma_db"
 IMAGES_DIR = "./extracted_images"
@@ -495,6 +497,21 @@ def save_vlm_cache(doc_hash: str, cache: dict) -> None:
         json.dump(cache, f, ensure_ascii=False, indent=1)
 
 
+def read_markdown_pages(pdf_path: str, doc_hash: str) -> list[str]:
+    """Markdown of every page. pymupdf4llm takes ~1 min for 178 pages (4+ min for 1,506):
+    the result is cached per file and per pymupdf4llm version, so re-indexing after a
+    change of the cleaning/chunking code does not read the PDF again."""
+    path = os.path.join(MD_CACHE_DIR, f"{doc_hash}_{pymupdf4llm.__version__}.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    pages = [p["text"] for p in pymupdf4llm.to_markdown(pdf_path, page_chunks=True)]
+    os.makedirs(MD_CACHE_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(pages, f, ensure_ascii=False)
+    return pages
+
+
 # % partie 2 : embeddings et extraction d'images
 def get_embeddings_batch(texts: list[str]) -> list[list[float]]:
     resp = requests.post(
@@ -549,8 +566,9 @@ def reset_chromadb():
 
 # % partie 3 : indexation incrementale sans re-traiter l'existant
 def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=None,
-                           report: list[str] | None = None) -> list[str]:
+                           report: list[str] | None = None, force: bool = False) -> list[str]:
     """Index new PDFs. A new revision of an indexed document replaces the old one (EX-09).
+    force=True re-indexes a file already indexed (after a change of the indexing code).
     Messages for the user are appended to `report` when it is given."""
     if report is None:
         report = []
@@ -583,7 +601,7 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
         with open(pdf_path, "rb") as f:
             doc_hash = hashlib.md5(f.read()).hexdigest()
 
-        if doc_hash in already_indexed_hashes:
+        if doc_hash in already_indexed_hashes and not force:
             indexed_names.append(doc_name)
             continue
 
@@ -602,10 +620,19 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                 )
                 continue
             remove_document(collection, doc_id)
-            report.append(f"{doc_id}: REV {', '.join(old_revs)} replaced by REV {doc_rev} ({doc_name}).")
+            if old_revs == [doc_rev]:
+                report.append(f"{doc_id} REV {doc_rev}: re-indexed ({doc_name}).")
+            else:
+                report.append(f"{doc_id}: REV {', '.join(old_revs)} replaced by REV {doc_rev} ({doc_name}).")
+        if force:
+            old_ids = collection.get(where={"doc_hash": doc_hash})["ids"]
+            if old_ids:  # passages indexed before doc_id existed
+                collection.delete(ids=old_ids)
 
-        doc_prefix = doc_hash[:8]
-        md_pages = pymupdf4llm.to_markdown(pdf_path, page_chunks=True)
+        # The time in the ids makes every indexing run unique: the search cache (BM25)
+        # of a running app notices that the passages changed, even for the same file
+        doc_prefix = f"{doc_hash[:8]}_{int(time.time())}"
+        md_pages = [{"text": t} for t in read_markdown_pages(pdf_path, doc_hash)]
         total_pages = len(md_pages)
 
         vlm_cache = load_vlm_cache(doc_hash) if use_vlm else {}
