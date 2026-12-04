@@ -57,6 +57,7 @@ Rules:
 3. You may match equivalent FR/EN terms and section/diagram labels (e.g., MTOW = MAX DESIGN TAKEOFF WEIGHT, pilot eye = PILOT'S EYE POSITION, fuselage centerline/axis = LONGITUDINAL AXIS / AIRPLANE CENTERLINE).
 4. NEVER infer, estimate, convert, or invent numerical values. Copy numbers exactly as written in the sources, with their units.
 5. If a relevant source is marked [FIGURE], say that the value must be read on that figure, give its page, and cite it. Do not guess the value.
+   If it is marked [FIGURE TRANSCRIPTION], you may give the transcribed value, but say that it comes from the automatic reading of the figure on that page.
 6. If the sources do not contain the answer, reply only with the word {NOT_FOUND}.
 7. Answer in English, even if the sources are in French. Keep technical terms and values as written.
 8. Be direct and concise."""
@@ -69,6 +70,7 @@ Règles :
 3. Tu peux faire la correspondance entre termes FR/EN et libellés techniques (ex. MTOW = MAX DESIGN TAKEOFF WEIGHT, yeux du pilote = PILOT'S EYE POSITION, axe du fuselage = LONGITUDINAL AXIS / CENTERLINE).
 4. N'invente, n'estime, ne convertis et ne déduis JAMAIS de valeur numérique. Recopie les chiffres exactement comme dans les sources, avec leurs unités.
 5. Si une source utile est marquée [FIGURE], dis que la valeur se lit sur cette figure, donne sa page et cite-la. Ne devine pas la valeur.
+   Si elle est marquée [FIGURE TRANSCRIPTION], tu peux donner la valeur transcrite, mais précise qu'elle vient de la lecture automatique de la figure de cette page.
 6. Si les sources ne contiennent pas la réponse, réponds uniquement par le mot {NOT_FOUND}.
 7. Réponds en français, même si les sources sont en anglais. Garde les termes techniques et les valeurs tels qu'ils sont écrits.
 8. Sois concis et direct."""
@@ -316,6 +318,7 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
             "page_imprimee": str(printed),     # page number printed on the document
             "section": meta.get("section", ""),
             "revision": meta.get("revision", ""),
+            "vlm": bool(meta.get("vlm")),       # text read on a figure by the vision model
             "type": chunk_type,
             "similarity": p["similarity"],
             "content": snippet,
@@ -396,6 +399,15 @@ def check_answer(raw_answer: str, all_sources: list[dict], question: str,
             ("Values not found in the cited sources: " if language == "EN"
              else "Valeurs introuvables dans les sources citées : ")
             + ", ".join(missing)
+        )
+
+    # 4. Values read on a figure by the vision model must be checked by a human
+    vlm_pages = [s["page_imprimee"] for s in cited_sources if s.get("vlm")]
+    if vlm_pages and valid_cited:
+        warnings.append(
+            ("Values read automatically on a figure: check them on page " if language == "EN"
+             else "Valeurs lues automatiquement sur une figure : vérifiez-les page ")
+            + ", ".join(dict.fromkeys(vlm_pages))
         )
 
     if warnings:

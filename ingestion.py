@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import base64
 import shutil
 import hashlib
 from collections import Counter
@@ -13,7 +14,12 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 # % partie 1 : configuration et chemins
 OLLAMA_URL = "http://localhost:11434"
 EMBED_MODEL = "bge-m3"
-ENABLE_VLM = False
+
+# Vision model used to transcribe drawing/chart pages at indexing time (runs locally in Ollama)
+ENABLE_VLM = True
+VLM_MODEL = "qwen2.5vl:7b"      # Apache 2.0 licence
+VLM_DPI = 150                   # resolution of the page image sent to the model
+VLM_CACHE_DIR = "./data/vlm_cache"  # transcriptions are kept: re-indexing does not redo them
 
 CHROMA_PATH = "./chroma_db"
 IMAGES_DIR = "./extracted_images"
@@ -263,6 +269,69 @@ def remove_document(collection, doc_id: str) -> None:
         collection.delete(ids=old["ids"])
 
 
+# % partie 1e : lecture des figures par un modele de vision local
+VLM_PROMPT = """You are transcribing one page of an aircraft technical manual for a search index.
+Page title: {title}
+
+Transcribe ONLY what is written on the image. Do not compute, convert or guess anything.
+1. Dimensioned drawing: list every dimension as "- <what it measures>: <value exactly as written>",
+   e.g. "- Wing span: 212 FT 7 IN (64.80 M)". Say what a dimension measures only when the drawing
+   makes it clear (dimension line ends, labels); otherwise write "- Unlabelled dimension: <value>".
+2. Chart with curves: give the title, the axis names and units, the legend entries and the notes
+   written on it. Do NOT read values from the curves.
+3. Table: transcribe it as a markdown table.
+4. Copy every other label and note.
+Answer in English, as a short markdown list, without introduction."""
+
+
+def vlm_available() -> bool:
+    """True if Ollama answers and the vision model is pulled."""
+    try:
+        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=5)
+        names = {m.get("name", "") for m in resp.json().get("models", [])}
+    except Exception:
+        return False
+    return VLM_MODEL in names or f"{VLM_MODEL}:latest" in names
+
+
+def describe_figure(page: pymupdf.Page, title: str) -> str:
+    """Send the page body (without header/footer) as an image to the vision model."""
+    h, w = page.rect.height, page.rect.width
+    body = pymupdf.Rect(0, HEADER_ZONE * h, w, FOOTER_ZONE * h)
+    png = page.get_pixmap(dpi=VLM_DPI, clip=body).tobytes("png")
+    resp = requests.post(
+        f"{OLLAMA_URL}/api/chat",
+        json={
+            "model": VLM_MODEL,
+            "messages": [{
+                "role": "user",
+                "content": VLM_PROMPT.format(title=title or "unknown"),
+                "images": [base64.b64encode(png).decode("ascii")],
+            }],
+            "stream": False,
+            "keep_alive": "2m",
+            "options": {"temperature": 0.0, "num_ctx": 8192},
+        },
+        timeout=300,
+    )
+    resp.raise_for_status()
+    return resp.json()["message"]["content"].strip()
+
+
+def load_vlm_cache(doc_hash: str) -> dict:
+    path = os.path.join(VLM_CACHE_DIR, f"{doc_hash}.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+
+def save_vlm_cache(doc_hash: str, cache: dict) -> None:
+    os.makedirs(VLM_CACHE_DIR, exist_ok=True)
+    with open(os.path.join(VLM_CACHE_DIR, f"{doc_hash}.json"), "w", encoding="utf-8") as f:
+        json.dump(cache, f, ensure_ascii=False, indent=1)
+
+
 # % partie 2 : embeddings et extraction d'images
 def get_embeddings_batch(texts: list[str]) -> list[list[float]]:
     resp = requests.post(
@@ -335,6 +404,13 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
 
     indexed_names = []
 
+    use_vlm = ENABLE_VLM and vlm_available()
+    if ENABLE_VLM and not use_vlm:
+        report.append(
+            f"Vision model {VLM_MODEL} not available in Ollama (ollama pull {VLM_MODEL}): "
+            "figures are indexed with their title only."
+        )
+
     for uf in uploaded_files:
         doc_name = uf.name
         pdf_path = os.path.join(session_dir, doc_name)
@@ -369,6 +445,8 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
         md_pages = pymupdf4llm.to_markdown(pdf_path, page_chunks=True)
         total_pages = len(md_pages)
 
+        vlm_cache = load_vlm_cache(doc_hash) if use_vlm else {}
+
         with pymupdf.open(pdf_path) as doc:
             current_section = ""  # last heading seen, carried over from page to page
 
@@ -388,7 +466,26 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                 printed = margins["page_imprimee"] or str(page_num)
                 figure = is_figure_page(page, md_text)
 
-                if figure:
+                transcription = ""
+                if figure and use_vlm:
+                    key = str(page_num)
+                    if key not in vlm_cache:
+                        titles = [clean_heading(t) for t in HEADING_RE.findall(md_text)]
+                        try:
+                            vlm_cache[key] = describe_figure(page, titles[-1] if titles else current_section)
+                            save_vlm_cache(doc_hash, vlm_cache)  # saved page by page
+                        except Exception as exc:  # one failing page must not stop the indexing
+                            print(f"[VLM] page {page_num}: {exc}")  # not cached: retried next time
+                    transcription = vlm_cache.get(key, "")
+
+                if figure and transcription:
+                    # Text read on the image by the vision model: useful, but may contain errors
+                    md_text += (
+                        f"\n\n[FIGURE TRANSCRIPTION] Automatic reading of the figure on page "
+                        f"{printed} by a vision model. Values must be checked on the figure.\n"
+                        f"{transcription}"
+                    )
+                elif figure:
                     # Values drawn as vector paths or raster images are not in the text:
                     # say so explicitly, so the LLM points to the page instead of guessing.
                     md_text += (
@@ -425,6 +522,7 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                         "revision": revision,
                         "section": section,
                         "is_figure": figure,
+                        "vlm": bool(transcription),  # passage text partly written by the vision model
                         "has_table": "|---" in raw or raw.lstrip().startswith("|"),
                         "has_image": len(image_paths) > 0,
                         "image_paths": json.dumps(image_paths),
