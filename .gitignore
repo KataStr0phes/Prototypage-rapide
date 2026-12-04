@@ -4,3 +4,10 @@ __pycache__/
 venv/
 .ipynb_checkpoints/
 .env
+# Generated at run time: never commit
+chroma_db/
+extracted_images/
+data/
+
+# Manuals: copyrighted (Boeing) or too big, keep them local
+*.pdf
