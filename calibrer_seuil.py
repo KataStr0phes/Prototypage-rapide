@@ -33,4 +33,5 @@ for label, questions in (("IN", IN_DOCS), ("OUT", OUT_OF_DOCS)):
     for q in questions:
         res = r.retrieve(q, [DOC])
         pages = [p["meta"].get("page_imprimee") for p in res["passages"][:3]]
-        print(f"{res['best_similarity']:.3f}  top3={pages}  {q}")
+        unknown = f"  UNKNOWN DESIGNATION {res['unknown']}" if res.get("unknown") else ""
+        print(f"{res['best_similarity']:.3f}  top3={pages}  {q}{unknown}")

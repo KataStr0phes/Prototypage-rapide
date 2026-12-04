@@ -29,6 +29,8 @@ r.MIN_SIMILARITY = threshold
 best = found["best_similarity"]
 print(f"\n=== Translation used for retrieval: {found.get('translation') or '(none)'}")
 print(f"=== Retrieval: best similarity = {best:.3f} (threshold MIN_SIMILARITY = {threshold})")
+if found.get("unknown"):
+    print(f"    -> REFUSED BEFORE THE LLM: unknown designation(s) {found['unknown']}")
 print("    -> REFUSED BEFORE THE LLM" if best < threshold else "    -> passed to the LLM")
 for n, p in enumerate(found["passages"], start=1):
     m = p["meta"]

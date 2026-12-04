@@ -16,7 +16,9 @@ KEEP_BEST_MEANING = 3   # the 3 best passages of the meaning search are always s
 KEEP_BEST_WORDS = 2     # the 2 best passages of the word search are always sent
 CANDIDATES = 30         # candidates taken from each retriever before fusion
 RRF_K = 60              # Reciprocal Rank Fusion constant (standard value)
-MIN_SIMILARITY = 0.45   # refusal threshold on the best cosine similarity: calibrate it!
+# Refusal threshold on the best cosine similarity, calibrated with calibrer_seuil.py on the 777:
+# questions in the document 0.595-0.751, clearly off-topic questions 0.351-0.495
+MIN_SIMILARITY = 0.55
 
 
 # % partie 1b : langue de la question (EX-07)
@@ -140,8 +142,33 @@ def get_bm25_index(collection, where_filter: dict, selected_docs: list[str]) -> 
             docs=[r[1] for r in rows],
             metas=[r[2] for r in rows],
             bm25=BM25Okapi([tokenize(r[1]) for r in rows]) if rows else None,
+            vocabulary={tok for r in rows for tok in tokenize(r[1])},
         )
     return _bm25_cache
+
+
+# Aircraft / equipment designations: letters AND digits, e.g. A320, ALX-200, 777-300ER, GE90-115BL
+# or a model number "3 digits - digits" (787-9, 737-800); page numbers like 2-3 are not matched
+DESIGNATION_RE = re.compile(
+    r"\b(?:(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*|\d{3}-\d{1,3}[A-Za-z]*)\b"
+)
+NUMBER_WITH_UNIT_RE = re.compile(r"\d+(?:[.,]\d+)?[a-z]{1,3}")  # 64.8m, 10ft, 1st: not designations
+
+
+def unknown_designations(question: str, vocabulary: set[str]) -> list[str]:
+    """Designations of the question found in none of the selected documents.
+
+    Similarity alone cannot refuse 'tire pressure of an A320' on a 777 manual (0.637,
+    higher than some real questions): a tire is a tire. The model name is the clue.
+    """
+    unknown = []
+    for d in DESIGNATION_RE.findall(question):
+        tok = d.lower()
+        if NUMBER_WITH_UNIT_RE.fullmatch(tok):
+            continue
+        if tok not in vocabulary:
+            unknown.append(d)
+    return unknown
 
 
 def bm25_search(index: dict, question: str, n: int) -> list[str]:
@@ -263,6 +290,11 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
     if not index["ids"]:
         return empty
 
+    # The question names an aircraft or equipment absent from every document: refuse
+    unknown = unknown_designations(question, index["vocabulary"])
+    if unknown:
+        return empty | {"unknown": unknown}
+
     other = "EN" if detect_language(question) == "FR" else "FR"
     translation = translate_question(question, other)
     queries = [question] + ([translation] if translation and translation != question else [])
@@ -361,7 +393,13 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
 
     found = retrieve(question, selected_docs, top_k)
     if found["refuse"]:
-        # No passage close enough: refuse without calling the LLM (EX-05)
+        # No passage close enough, or unknown designation: refuse without calling the LLM (EX-05)
+        if found.get("unknown"):
+            empty_msg += (
+                f" ({', '.join(found['unknown'])}: absent from the loaded documents.)"
+                if language == "EN" else
+                f" ({', '.join(found['unknown'])} : absent des documents chargés.)"
+            )
         return {"answer": empty_msg, "sources": [], "refused": True,
                 "best_similarity": found["best_similarity"], "language": language}
 
