@@ -191,12 +191,48 @@ def rrf_fuse(rankings: list[list[str]], k: int = RRF_K) -> list[str]:
     return sorted(scores, key=scores.get, reverse=True)
 
 
+TRANSLATE_PROMPT = """Translate this question about aircraft technical documentation into {target}.
+Keep model numbers, units, values and acronyms unchanged. Use the words of aircraft manuals
+(e.g. envergure = wing span, masse maximale au decollage = maximum takeoff weight,
+pression des pneus = tire pressure). Output only the translated question.
+
+Question: {question}"""
+
+
+def translate_question(question: str, target: str) -> str:
+    """Translate the question for retrieval only (target 'EN' or 'FR'). Returns '' on error."""
+    try:
+        resp = requests.post(
+            f"{OLLAMA_URL}/api/generate",
+            json={
+                "model": LLM_MODEL,
+                "prompt": TRANSLATE_PROMPT.format(
+                    target="English" if target == "EN" else "French", question=question),
+                "stream": False,
+                "keep_alive": "15m",
+                "options": {"temperature": 0.0, "num_predict": 120, "num_ctx": 1024},
+            },
+            timeout=60,
+        )
+        resp.raise_for_status()
+        text = resp.json().get("response", "").strip().strip('"').strip()
+        return text.splitlines()[0].strip() if text else ""
+    except Exception as exc:  # retrieval still works with the original question only
+        print(f"[WARNING] translation failed: {exc}")
+        return ""
+
+
 def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dict:
-    """Hybrid search. Returns passages, best similarity, and whether to refuse."""
+    """Hybrid search (meaning + words), on the question AND its translation (FR <-> EN).
+
+    Manuals and questions are not always in the same language: 'envergure' never
+    matches 'wing span' by words, and only weakly by meaning across languages.
+    """
+    empty = {"passages": [], "best_similarity": 0.0, "refuse": True, "translation": ""}
     client = chromadb.PersistentClient(path=CHROMA_PATH)
     collection = client.get_or_create_collection(name=COLLECTION_NAME)
     if collection.count() == 0 or not selected_docs:
-        return {"passages": [], "best_similarity": 0.0, "refuse": True}
+        return empty
 
     where_filter = (
         {"source": selected_docs[0]}
@@ -205,15 +241,27 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
     )
     index = get_bm25_index(collection, where_filter, selected_docs)
     if not index["ids"]:
-        return {"passages": [], "best_similarity": 0.0, "refuse": True}
+        return empty
+
+    other = "EN" if detect_language(question) == "FR" else "FR"
+    translation = translate_question(question, other)
+    queries = [question] + ([translation] if translation and translation != question else [])
 
     n = min(CANDIDATES, len(index["ids"]))
-    vec_ids, sims = vector_search(collection, where_filter, question, n)
-    kw_ids = bm25_search(index, question, n)
+    sims = {}
+    for q in queries:
+        _, q_sims = vector_search(collection, where_filter, q, n)
+        for i, s in q_sims.items():
+            sims[i] = max(s, sims.get(i, 0.0))  # best similarity over both languages
+    # One ranking per retriever, so that neither counts twice in the fusion:
+    # - meaning: by best similarity over the two languages
+    # - words: one BM25 query with the words of both versions (only matching words score)
+    vec_ranking = sorted(sims, key=sims.get, reverse=True)[:n]
+    word_ranking = bm25_search(index, " ".join(queries), n)
     best_similarity = max(sims.values(), default=0.0)
 
     by_id = {i: (t, m) for i, t, m in zip(index["ids"], index["docs"], index["metas"])}
-    fused = [i for i in rrf_fuse([vec_ids, kw_ids]) if i in by_id][:top_k]
+    fused = [i for i in rrf_fuse([vec_ranking, word_ranking]) if i in by_id][:top_k]
     passages = [
         {"id": i, "text": by_id[i][0], "meta": by_id[i][1], "similarity": sims.get(i)}
         for i in fused
@@ -222,6 +270,7 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
         "passages": passages,
         "best_similarity": best_similarity,
         "refuse": best_similarity < MIN_SIMILARITY or not passages,
+        "translation": translation,
     }
 
 

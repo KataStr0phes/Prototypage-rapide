@@ -26,7 +26,8 @@ r.MIN_SIMILARITY = 0.0
 found = r.retrieve(question, docs)
 r.MIN_SIMILARITY = threshold
 best = found["best_similarity"]
-print(f"\n=== Retrieval: best similarity = {best:.3f} (threshold MIN_SIMILARITY = {threshold})")
+print(f"\n=== Translation used for retrieval: {found.get('translation') or '(none)'}")
+print(f"=== Retrieval: best similarity = {best:.3f} (threshold MIN_SIMILARITY = {threshold})")
 print("    -> REFUSED BEFORE THE LLM" if best < threshold else "    -> passed to the LLM")
 for n, p in enumerate(found["passages"], start=1):
     m = p["meta"]
