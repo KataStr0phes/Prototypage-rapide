@@ -150,9 +150,89 @@ def fill_down_first_column(table: str) -> str:
     return "\n".join(out)
 
 
-def split_table(table: str, max_chars: int = CHUNK_SIZE) -> list[str]:
-    """Keep a table whole; if too long, cut between rows and repeat the header row."""
+TABLE_MARK = "[TABLE]"
+NUMERIC_CELL_RE = re.compile(r"[\d\s,.()\-/%*]+|N/A|-")
+
+
+def _cells(line: str) -> list[str]:
+    row = line.strip()
+    row = row[1:] if row.startswith("|") else row
+    row = row[:-1] if row.endswith("|") else row
+    return [" ".join(c.replace("**", "").replace("<br>", " ").split()) for c in row.split("|")]
+
+
+def page_words(page: pymupdf.Page) -> set[str]:
+    return {w.strip(".,:;()*'\"").upper() for w in page.get_text().split()}
+
+
+def _header_is_clean(header: list[str], first_row: list[str], n_label: int, words: set[str] | None) -> bool:
+    """Reject headers cut in the middle of words ('PRESSUR | E ALTITUDE', 'R1 IN GE | NER AR')
+    and headers spread over two rows (the first 'data' row holds FT / M / units)."""
+    values = [c for c in first_row[n_label:] if c]
+    if not values or sum(bool(NUMERIC_CELL_RE.fullmatch(v)) for v in values) < 0.5 * len(values):
+        return False
+    if words is None:
+        return True
+    for cell in header:
+        for tok in cell.split():
+            tok = tok.strip(".,:;()*'\"").upper()
+            if tok and tok != "=" and tok not in words:
+                return False
+    return True
+
+
+def linearize_table(table: str, words: set[str] | None = None) -> list[str] | None:
+    """One line per row, every value next to its column name:
+        - MAX DESIGN TAKEOFF WEIGHT, POUNDS: 777-200LR = 766,000 | 777-300ER = 775,000 | ...
+    A 7B LLM reading the markdown grid picked the wrong row or column (777,000, the taxi
+    weight, for the takeoff weight of the 777-300ER). Returns None when the header row is
+    not clean (empty or merged header cells): the markdown table is then kept."""
+    lines = [l for l in table.splitlines() if l.strip()]
+    if len(lines) < 3 or not TABLE_SEPARATOR_RE.fullmatch(lines[1].strip()):
+        return None
+    header = _cells(lines[0])
+    rows = [_cells(l) for l in lines[2:]]
+    if len(header) < 2 or any(not h for h in header) or any(len(r) != len(header) for r in rows):
+        return None
+
+    def numeric(col: int) -> bool:
+        values = [r[col] for r in rows if r[col]]
+        return bool(values) and sum(bool(NUMERIC_CELL_RE.fullmatch(v)) for v in values) >= 0.6 * len(values)
+
+    n_label = 1  # label columns: the first one, plus the next text columns
+    while n_label < len(header) and not numeric(n_label):
+        n_label += 1
+    if n_label == len(header):
+        return None  # text-only table: the markdown is clearer
+    if not _header_is_clean(header, rows[0], n_label, words):
+        return None
+    records = []
+    for r in rows:
+        label = ", ".join(c for c in r[:n_label] if c)
+        if n_label == 1 and numeric(0):
+            label = f"{header[0]} = {label}"  # e.g. "d = 10.0" in the 7-20 table
+        values = " | ".join(f"{h} = {v}" for h, v in zip(header[n_label:], r[n_label:]) if v)
+        if values:
+            records.append(f"- {label}: {values}")
+    return records or None
+
+
+def split_table(table: str, max_chars: int = CHUNK_SIZE, words: set[str] | None = None) -> list[str]:
+    """Tables as self-contained rows when possible, otherwise as markdown.
+    Never cut without the header: rows are grouped under a reminder of the columns."""
     table = fill_down_first_column(table)
+    records = linearize_table(table, words)
+    if records:
+        head = f"{TABLE_MARK} Columns: {' | '.join(_cells(table.splitlines()[0]))}"
+        pieces, current = [], []
+        for rec in records:
+            if current and len("\n".join([head] + current + [rec])) > max_chars:
+                pieces.append("\n".join([head] + current))
+                current = []
+            current.append(rec)
+        if current:
+            pieces.append("\n".join([head] + current))
+        return pieces
     if len(table) <= max_chars:
         return [table]
     lines = table.splitlines()
@@ -238,12 +318,13 @@ def ends_with_heading(text: str) -> str:
     return "\n".join(tail).strip() if any(l.strip() for l in tail) else ""
 
 
-def chunk_page(md_text: str, max_chars: int = CHUNK_SIZE) -> list[str]:
-    """Split one page into passages: tables are never cut without their header."""
+def chunk_page(md_text: str, max_chars: int = CHUNK_SIZE, words: set[str] | None = None) -> list[str]:
+    """Split one page into passages: tables are never cut without their header.
+    `words`: the words printed on the page, to check table headers before linearizing."""
     pieces = []
     for kind, block in split_blocks(md_text):
         if kind == "table":
-            pieces.extend(split_table(block, max_chars))
+            pieces.extend(split_table(block, max_chars, words))
         else:
             pieces.extend(TEXT_SPLITTER.split_text(block))
 
@@ -578,7 +659,7 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                         f"available as text. Refer to the figure on page {printed}."
                     )
 
-                raw_chunks = chunk_page(md_text)
+                raw_chunks = chunk_page(md_text, words=page_words(page))
 
                 chunks, sections = [], []
                 for raw in raw_chunks:
@@ -608,7 +689,7 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                         "section": section,
                         "is_figure": figure,
                         "vlm": bool(transcription),  # passage text partly written by the vision model
-                        "has_table": "|---" in raw or raw.lstrip().startswith("|"),
+                        "has_table": "|---" in raw or raw.lstrip().startswith("|") or TABLE_MARK in raw,
                         "has_image": len(image_paths) > 0,
                         "image_paths": json.dumps(image_paths),
                     }

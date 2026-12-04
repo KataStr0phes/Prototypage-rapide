@@ -92,7 +92,8 @@ def main():
         answer = res.get("answer", "")
         refused = bool(res.get("refused"))
         retrieved = res.get("retrieved_pages", [])
-        cited = [s.get("page_imprimee") for s in res.get("sources", [])] if res.get("citation_ok") else []
+        cited_sources = res.get("sources", []) if res.get("citation_ok") else []
+        cited = [s.get("page_imprimee") for s in cited_sources]
 
         out = {
             "id": row["id"], "type": row["type"], "langue": row["langue"], "question": row["question"],
@@ -100,7 +101,7 @@ def main():
             "refus_attendu": row["refus_attendu"], "refus_obtenu": "oui" if refused else "non",
             "pages_attendues": row["pages_attendues"], "pages_retrouvees": "|".join(map(str, retrieved)),
             "pages_citees": "|".join(map(str, cited)),
-            "page_retrouvee": "", "page_citee": "", "elements_ok": "",
+            "page_retrouvee": "", "page_citee": "", "citation_appuie": "", "elements_ok": "",
             "temps_s": f"{elapsed:.1f}", "similarite": f"{res.get('best_similarity', 0):.3f}",
             "avertissements": " / ".join(res.get("warnings", [])), "erreur": error,
             "note_manuelle_1": "", "note_manuelle_2": "",
@@ -110,10 +111,15 @@ def main():
         else:
             out["page_retrouvee"] = "oui" if any(p in retrieved for p in expected_pages) else "non"
             out["page_citee"] = "oui" if any(p in cited for p in expected_pages) else "non"
+            # A citation is also correct when the cited passage really contains the expected
+            # values (e.g. a chart that prints the max takeoff weight, not only table 2-2)
+            supports = bool(elements) and any(
+                all(element_present(e, s.get("full_text", "")) for e in elements) for s in cited_sources)
+            out["citation_appuie"] = "oui" if out["page_citee"] == "oui" or supports else "non"
             if elements:
                 out["elements_ok"] = "oui" if not refused and all(element_present(e, answer) for e in elements) else "non"
             status = "REFUS A TORT" if refused else (
-                f"page {'ok' if out['page_citee'] == 'oui' else 'NON citée'}"
+                f"citation {'ok' if out['citation_appuie'] == 'oui' else 'NON valide'}"
                 + (f", valeurs {'ok' if out['elements_ok'] == 'oui' else 'FAUSSES/absentes'}" if elements else ""))
         print(f"[{n:>2}/{len(rows)}] {row['id']} {elapsed:5.1f}s  {status:40} {row['question'][:60]}")
         results.append(out)
@@ -125,7 +131,7 @@ def main():
     answered = [x for x in answerable if x["refus_obtenu"] == "non"]
     times = [float(x["temps_s"]) for x in results]
     ex11 = [x["elements_ok"] == "oui" for x in with_elements]
-    ex12 = [x["page_citee"] == "oui" for x in answered]
+    ex12 = [x["citation_appuie"] == "oui" for x in answered]
     ex13 = [x["refus_obtenu"] == "oui" for x in out_of_doc]
     median = statistics.median(times) if times else 0.0
 
@@ -144,21 +150,23 @@ def main():
         "| Exigence | Mesure | Résultat | Objectif | |",
         "|---|---|---|---|---|",
         f"| EX-11 | Bonnes réponses (valeurs attendues présentes, contrôle automatique) | {pct(ex11)} | ≥ 80 % | {verdict('EX-11', ex11)} |",
-        f"| EX-12 | Citations correctes (page attendue citée) | {pct(ex12)} | ≥ 90 % | {verdict('EX-12', ex12)} |",
+        f"| EX-12 | Citations correctes (page attendue citée, ou passage cité contenant les valeurs attendues) | {pct(ex12)} | ≥ 90 % | {verdict('EX-12', ex12)} |",
         f"| EX-13 | Refus des questions hors documents | {pct(ex13)} | ≥ 90 % | {verdict('EX-13', ex13)} |",
         f"| EX-14 | Temps de réponse médian | {median:.1f} s | ≤ 20 s | {'✅' if median <= TARGETS['EX-14'] else '❌'} |",
         "",
         f"- Page attendue retrouvée parmi les passages (recherche) : {pct([x['page_retrouvee'] == 'oui' for x in answerable])}",
         f"- Refus à tort (questions du document refusées) : {pct([x['refus_obtenu'] == 'oui' for x in answerable])}",
         "",
-        "| Type | Questions | Page citée | Valeurs ok | Refus ok |",
+        f"- Page attendue citée (strict) : {pct([x['page_citee'] == 'oui' for x in answered])}",
+        "",
+        "| Type | Questions | Citation ok | Valeurs ok | Refus ok |",
         "|---|---|---|---|---|",
     ]
     for t in sorted({x["type"] for x in results}):
         sub = [x for x in results if x["type"] == t]
         sub_ans = [x for x in sub if x["refus_attendu"] != "oui"]
         lines.append(
-            f"| {t} | {len(sub)} | {pct([x['page_citee'] == 'oui' for x in sub_ans if x['refus_obtenu'] == 'non'])} "
+            f"| {t} | {len(sub)} | {pct([x['citation_appuie'] == 'oui' for x in sub_ans if x['refus_obtenu'] == 'non'])} "
             f"| {pct([x['elements_ok'] == 'oui' for x in sub_ans if x['elements_ok']])} "
             f"| {pct([x['refus_obtenu'] == 'oui' for x in sub if x['refus_attendu'] == 'oui'])} |")
     lines += [
