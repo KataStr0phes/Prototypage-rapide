@@ -109,7 +109,7 @@ def load_persisted_docs():
     """Returns sorted document names already stored in ChromaDB."""
     try:
         client = chromadb.PersistentClient(path=CHROMA_PATH)
-        col = client.get_or_create_collection(name=COLLECTION_NAME)
+        col = client.get_or_create_collection(name=COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
         metas = col.get(include=["metadatas"]).get("metadatas") or []
         return sorted({m["source"] for m in metas if m and m.get("source")})
     except Exception:

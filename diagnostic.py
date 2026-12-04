@@ -11,6 +11,7 @@ expected_page = sys.argv[2] if len(sys.argv) > 2 else None
 col = chromadb.PersistentClient(path=r.CHROMA_PATH).get_collection(r.COLLECTION_NAME)
 docs = sorted({m["source"] for m in col.get(include=["metadatas"])["metadatas"]})
 print(f"Documents: {docs}")
+print(f"Collection distance: {(col.metadata or {}).get('hnsw:space', 'l2 (default)')}")
 print(f"Language detected: {r.detect_language(question)}")
 
 # 1. Is the expected page indexed, and what does its passage contain?

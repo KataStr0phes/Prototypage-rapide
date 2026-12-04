@@ -11,7 +11,9 @@ CHROMA_PATH = "./chroma_db"
 COLLECTION_NAME = "aero_docs"
 
 LLM_NUM_CTX = 8192      # context window of the LLM (system prompt + passages + answer)
-TOP_K = 6               # passages sent to the LLM
+TOP_K = 8               # passages sent to the LLM
+KEEP_BEST_MEANING = 3   # the 3 best passages of the meaning search are always sent
+KEEP_BEST_WORDS = 2     # the 2 best passages of the word search are always sent
 CANDIDATES = 30         # candidates taken from each retriever before fusion
 RRF_K = 60              # Reciprocal Rank Fusion constant (standard value)
 MIN_SIMILARITY = 0.45   # refusal threshold on the best cosine similarity: calibrate it!
@@ -165,8 +167,27 @@ def get_embedding(text: str) -> list[float]:
     return resp.json()["embeddings"][0]
 
 
+def get_collection():
+    """Open the collection; a new one is created with the cosine distance."""
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    return client.get_or_create_collection(name=COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+
+
+def distance_to_similarity(dist: float, space: str) -> float:
+    """Cosine similarity from a ChromaDB distance.
+
+    'cosine' space: distance = 1 - cos. 'l2' space (ChromaDB default, used by collections
+    created without metadata): distance = squared euclidean = 2 - 2 cos (bge-m3 vectors
+    are normalised). Using 1 - distance on an l2 collection gave 0.43 instead of 0.71.
+    """
+    if space in ("cosine", "ip"):
+        return 1.0 - dist
+    return 1.0 - dist / 2.0
+
+
 def vector_search(collection, where_filter: dict, question: str, n: int) -> tuple[list[str], dict]:
     """Returns ids ordered by similarity, and {id: cosine similarity}."""
+    space = (collection.metadata or {}).get("hnsw:space", "l2")
     res = collection.query(
         query_embeddings=[get_embedding(question)],
         n_results=n,
@@ -178,7 +199,7 @@ def vector_search(collection, where_filter: dict, question: str, n: int) -> tupl
         if is_noisy_chunk(text):
             continue
         ids.append(doc_id)
-        sims[doc_id] = 1.0 - dist  # collection uses cosine distance
+        sims[doc_id] = distance_to_similarity(dist, space)
     return ids, sims
 
 
@@ -229,8 +250,7 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
     matches 'wing span' by words, and only weakly by meaning across languages.
     """
     empty = {"passages": [], "best_similarity": 0.0, "refuse": True, "translation": ""}
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    collection = client.get_or_create_collection(name=COLLECTION_NAME)
+    collection = get_collection()
     if collection.count() == 0 or not selected_docs:
         return empty
 
@@ -261,7 +281,14 @@ def retrieve(question: str, selected_docs: list[str], top_k: int = TOP_K) -> dic
     best_similarity = max(sims.values(), default=0.0)
 
     by_id = {i: (t, m) for i, t, m in zip(index["ids"], index["docs"], index["metas"])}
-    fused = [i for i in rrf_fuse([vec_ranking, word_ranking]) if i in by_id][:top_k]
+    # The very best passages of each search are always kept: with fusion alone, a passage
+    # 1st in one search but absent from the other one lost against average passages
+    forced = []
+    for i in vec_ranking[:KEEP_BEST_MEANING] + word_ranking[:KEEP_BEST_WORDS]:
+        if i in by_id and i not in forced:
+            forced.append(i)
+    fused = forced + [i for i in rrf_fuse([vec_ranking, word_ranking]) if i in by_id and i not in forced]
+    fused = fused[:top_k]
     passages = [
         {"id": i, "text": by_id[i][0], "meta": by_id[i][1], "similarity": sims.get(i)}
         for i in fused
