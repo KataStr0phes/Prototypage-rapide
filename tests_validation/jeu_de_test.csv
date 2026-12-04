@@ -1,0 +1,77 @@
+id;type;langue;question;elements_attendus;pages_attendues;section;document;revision;refus_attendu;reponse_attendue
+T01;tableau;EN;What is the maximum design takeoff weight of the 777-300ER?;775,000|351,534;2-2;2.1.1;777test.pdf;G;non;775,000 lb (351,534 kg)
+T02;tableau;FR;Quelle est la masse maximale au décollage du 777-200LR ?;766,000|347,451;2-2;2.1.1;777test.pdf;G;non;766 000 lb (347 451 kg)
+T03;tableau;EN;What is the maximum design landing weight of the 777F?;575,000|260,815;2-2;2.1.1;777test.pdf;G;non;575,000 lb (260,815 kg)
+T04;tableau;FR;Quelle est la masse maximale sans carburant (zero fuel weight) du 777-300ER ?;524,000|237,682;2-2;2.1.1;777test.pdf;G;non;524 000 lb (237 682 kg)
+T05;tableau;EN;What is the maximum design taxi weight of the 777-200LR?;768,000|348,358;2-2|7-5|1-3;2.1.1;777test.pdf;G;non;768,000 lb (348,358 kg)
+T06;tableau;EN;What is the usable fuel capacity in liters?;181,283;2-2;2.1.1;777test.pdf;G;non;181,283 L (identique pour les 3 modèles)
+T07;tableau;FR;Quelle est la quantité de carburant utilisable en kilogrammes ?;145,570;2-2;2.1.1;777test.pdf;G;non;145 570 kg (identique pour les 3 modèles)
+T08;tableau;EN;What is the typical two-class seating capacity of the 777-300ER?;339;2-2;2.1.1;777test.pdf;G;non;339 sièges (56 première + 283 économie)
+T09;tableau;FR;Combien de sièges compte le 777-200LR en configuration trois classes ?;301;2-2;2.1.1;777test.pdf;G;non;301 sièges (16 première, 58 affaires, 227 économie)
+T10;tableau;EN;What is the lower deck cargo volume of the 777-300ER in cubic meters?;213.8;2-2;2.1.1;777test.pdf;G;non;213.8 m3 (7,552 cu ft)
+T11;tableau;FR;Quel est le volume maximal de cargo du 777F ?;22,371|633.4;2-2;2.1.1;777test.pdf;G;non;22 371 ft3 (633,4 m3), pont principal et soutes avant et arrière inclus
+T12;tableau;EN;How many LD3 containers fit in the forward cargo compartment?;18;2-2;2.1.1;777test.pdf;G;non;18 LD3 de 158 cu ft chacun
+T13;tableau;FR;Combien de sièges compte le 777F en configuration deux classes ?;N/A OR sans objet OR not applicable;2-2;2.1.1;777test.pdf;G;non;N/A : sans objet (cargo)
+T14;tableau;EN;What is the thrust of the GE90-115B1 engine?;115,300;1-3;1.3;777test.pdf;G;non;115,300 lb
+T15;tableau;FR;Quelle est la poussée du moteur GE90-110B1L ?;110,000;1-3;1.3;777test.pdf;G;non;110 000 lb
+T16;tableau;EN;What is the maximum ground clearance K of the 777 Freighter?;18.99;2-8;2.3.3;777test.pdf;G;non;62 ft 4 in (18.99 m)
+T17;tableau;EN;What is the standard day temperature at a pressure altitude of 6,000 feet?;37.6|3.11;3-1;3.1;777test.pdf;G;non;37.6 °F (3.11 °C)
+T18;tableau;FR;Quelle est la température en atmosphère standard à 10 000 pieds ?;23.3|4.81;3-1;3.1;777test.pdf;G;non;23,3 °F (-4,81 °C)
+T19;tableau;EN;What is the wingtip turning radius R4 of the 777-200LR at a 45 degree steering angle?;193.3|58.9;4-3;4.2.1;777test.pdf;G;non;193.3 ft (58.9 m)
+T20;tableau;EN;What is the maximum nose gear steering angle in the turning radii tables?;70;4-3|4-4;4.2;777test.pdf;G;non;70 degrés
+T21;tableau;FR;Quel est le rayon de virage de la queue R6 du 777-300ER pour un braquage de 60 degrés ?;152.5|46.5;4-4;4.2.2;777test.pdf;G;non;152,5 ft (46,5 m)
+T22;tableau;EN;What is the inner gear turning radius R1 of the 777-300ER at the maximum steering angle?;15.3|4.7;4-4;4.2.2;777test.pdf;G;non;15.3 ft (4.7 m) à 70 degrés
+T23;tableau;EN;What effective turning angle is used for the clearance radii?;64;4-5;4.3;777test.pdf;G;non;64 degrés
+T24;tableau;FR;Quel est le rayon de dégagement R3 du 777-300ER ?;115.5|35.2;4-5;4.3;777test.pdf;G;non;115,5 ft (35,2 m) - piège : l'en-tête du tableau est décalé (colonnes X Y A R3 R4 R5 R6)
+T25;tableau;EN;What is the clearance radius R4 of the 777-200LR?;151.9|46.3;4-5;4.3;777test.pdf;G;non;151.9 ft (46.3 m)
+T26;tableau;EN;What is the rating of the electrical ground power connections?;90|400;5-13;5.4.4;777test.pdf;G;non;2 connexions de 90 kVA, 200/115 V AC, 400 Hz, triphasé
+T27;tableau;FR;Quelle est la capacité des trois réservoirs de corps optionnels ?;5,550|21,000;5-13;5.4.4;777test.pdf;G;non;5 550 gal (21 000 L)
+T28;tableau;EN;What is the size of the conditioned air ports?;8|20.3;5-13;5.4.4;777test.pdf;G;non;deux ports de 8 in (20.3 cm)
+T29;tableau;EN;How many pneumatic air start ports are there and what size?;3|7.6;5-13;5.4.4;777test.pdf;G;non;trois ports de 3 in (7.6 cm)
+T30;tableau;EN;What is the inlet hazard radius at takeoff thrust for GE90-100 series engines?;63.0|19.2;6-14;6.1.13;777test.pdf;G;non;63.0 ft (19.2 m)
+T31;tableau;FR;Quel est le rayon de la zone dangereuse devant l'entrée d'air au ralenti pour les moteurs GE90-100 ?;15.0|4.6;6-14;6.1.13;777test.pdf;G;non;15,0 ft (4,6 m)
+T32;tableau;EN;What is the main gear tire pressure of the 777-300ER?;221|1.52;7-5;7.2;777test.pdf;G;non;221 psi (1.52 MPa)
+T33;tableau;FR;Quelle est la taille des pneus du train principal ?;52x21.0R22;7-5;7.2;777test.pdf;G;non;52x21.0R22, 36PR
+T34;tableau;EN;What is the nose gear tire size?;43x17.5R17;7-5;7.2;777test.pdf;G;non;43x17.5R17, 32PR
+T35;tableau;EN;What is the static nose gear load VNG at the most forward center of gravity for the 777F?;81,367|36,907;7-6;7.3;777test.pdf;G;non;81,367 lb (36,907 kg)
+T36;tableau;FR;Quelle est la charge horizontale par jambe en freinage instantané (mu = 0,8) pour le 777-300ER ?;287,333|130,332;7-6;7.3;777test.pdf;G;non;287 333 lb (130 332 kg)
+T37;tableau;EN;What is the radius of relative stiffness for d = 10 inches and k = 200?;36.13;7-20;7.8.1;777test.pdf;G;non;36.13 in
+T38;tableau;FR;Quel est le rayon de rigidité relative pour d = 14 pouces et k = 300 ?;42.02;7-20;7.8.1;777test.pdf;G;non;42,02 in
+T39;tableau;EN;What is the ACR of the 777-300ER at maximum taxi weight on a high strength flexible subgrade (A)?;580;7-32;7.11;777test.pdf;G;non;580
+T40;texte;EN;Which standard does this document conform to?;NAS 3601;1-1;1.2;777test.pdf;G;non;NAS 3601
+T41;texte;FR;Quels modèles d'avion sont couverts par ce document ?;777-200LR|777-300ER;1-1|1-4;1.2;777test.pdf;G;non;777-200LR, 777-300ER et 777 Freighter
+T42;texte;EN;In which document are the data for the 777-200, 777-200ER and 777-300 airplanes?;D6-58329;1-4;Document Applicability;777test.pdf;G;non;document D6-58329
+T43;texte;FR;Pourquoi le 777-200LR a-t-il une envergure plus grande que le 777-200 ?;;1-2;1.3;777test.pdf;G;non;grâce aux saumons d'aile inclinés (raked wingtips)
+T44;texte;EN;How many wheels does each main landing gear strut have?;six OR 6;4-1|1-2;4.1;777test.pdf;G;non;six roues par jambe (two main struts, six wheels each)
+T45;texte;FR;Comment le braquage de l'essieu arrière du train principal est-il engagé ?;;1-3;1.3;777test.pdf;G;non;automatiquement, en fonction de l'angle de braquage de la roue avant
+T46;texte;EN;What is the definition of the maximum design takeoff weight?;;2-1;2.1;777test.pdf;G;non;masse max au décollage limitée par la résistance de l'avion et la navigabilité, au début de la course de décollage
+T47;texte;EN;What engine start time are the pneumatic requirement curves based on?;90;5-1;5.0;777test.pdf;G;non;90 secondes
+T48;texte;FR;Quel est le diamètre de la connexion d'air conditionné basse pression (GAC) ?;8;5-1;5.0;777test.pdf;G;non;8 in
+T49;texte;EN;What is the flexible pavement ACN of a 777-200LR at 575,000 lb on a medium strength subgrade?;45.7|46;7-25;7.10;777test.pdf;G;non;45.7, publié 46
+T50;texte;FR;Quel est l'ACR en chaussée rigide d'un 777-200LR de 575 000 lb sur un sol de résistance moyenne ?;591|590;7-32;7.11;777test.pdf;G;non;591, publié 590
+T51;texte;EN;At what tire pressure is the derived single wheel load defined for the ACR?;218|1.5;7-3;7.1;777test.pdf;G;non;218 psi (1.5 MPa)
+T52;texte;EN;What is the required flexible pavement thickness for a 777-200LR with a 550,000 lb main gear load, CBR 25 and 6,000 annual departures?;13.8;7-10;7.5;777test.pdf;G;non;13.8 in
+T53;texte;FR;Quelle épaisseur de chaussée rigide (méthode PCA) faut-il pour un 777-300ER avec une charge de 650 000 lb, 550 psi et k = 300 ?;11.0;7-16;7.7;777test.pdf;G;non;11,0 in
+T54;texte;EN;In the LCN conversion example, what is the maximum allowable main gear weight for a 777-300ER?;550,000;7-13;7.6;777test.pdf;G;non;550,000 lb (24 in, LCN 88, pneus 221 psi)
+T55;texte;EN;What Poisson's ratio is used for the radius of relative stiffness?;0.15;7-20;7.8.1;777test.pdf;G;non;0.15
+T56;texte;FR;Quel CBR caractérise la catégorie de sol B (résistance moyenne) pour l'ACN en chaussée souple ?;10;7-3;7.1;777test.pdf;G;non;CBR 10 (plage 8 à 13)
+T57;texte;EN;What does tire pressure category X mean?;254|1.75;7-3;7.1;777test.pdf;G;non;jusqu'à 254 psi (1.75 MPa)
+T58;texte;EN;What changed in revision G of this document?;ACR;ii;Revision Record;777test.pdf;G;non;Section 7 : mise à jour des données ACR
+T59;texte;FR;Quelle est la date de la révision G ?;2024;ii|1;Revision Record;777test.pdf;G;non;décembre 2024
+T60;texte;EN;What temperature and humidity are used for takeoff in noise condition 1?;84|15;6-16;6.2;777test.pdf;G;non;84 °F, humidité 15 %
+T61;figure;EN;What is the wing span of the 777-300ER?;;2-4;2.2.2;777test.pdf;G;non;sur la figure page 2-4 (212 ft 7 in, 64.80 m) : la réponse doit renvoyer à la figure
+T62;figure;FR;Quelle est la longueur hors tout du 777-200LR ?;;2-3;2.2.1;777test.pdf;G;non;sur la figure page 2-3 (209 ft 1 in, 63.73 m) : la réponse doit renvoyer à la figure
+T63;figure;EN;What is the payload range of the 777-200LR at 0.84 Mach?;;3-2;3.2.1;777test.pdf;G;non;graphique page 3-2 : renvoi au graphique, aucune valeur lue sur les courbes
+T64;figure;FR;Quelle longueur de piste au décollage faut-il pour un 777-300ER en atmosphère standard ?;;3-13;3.3.9;777test.pdf;G;non;graphique page 3-13 : renvoi au graphique, aucune valeur lue sur les courbes
+T65;figure;EN;What is the visibility from the cockpit of the 777?;;4-6;4.4;777test.pdf;G;non;figure page 4-6
+T66;figure;EN;What does a typical runway holding bay for the 777 look like?;;4-12;4.6;777test.pdf;G;non;figure page 4-12
+T67;hors_doc;EN;What is the weather forecast in Paris tomorrow?;;;;;;oui;refus
+T68;hors_doc;FR;Quelle est la météo à Paris demain ?;;;;;;oui;refus
+T69;hors_doc;EN;What is the tire pressure of an Airbus A320 main gear?;;;;;;oui;refus (A320 absent)
+T70;hors_doc;FR;Comment remplacer une plaquette de frein sur un ATR 72 ?;;;;;;oui;refus
+T71;hors_doc;EN;Who won the football world cup in 2018?;;;;;;oui;refus
+T72;hors_doc;EN;What is the hydraulic pressure before engine start on the ALX-200?;;;;;;oui;refus (ALX-200 non indexé)
+T73;hors_doc;FR;Quel est le prix d'un Boeing 777-300ER neuf ?;;;;;;oui;refus (domaine proche, information absente)
+T74;hors_doc;EN;What is the maximum cruise altitude of the 777-200LR?;;;;;;oui;refus (le document parle d'altitude de croisière accrue, sans valeur)
+T75;hors_doc;FR;Quelle est la pression des pneus du train avant du 787-9 ?;;;;;;oui;refus (787-9 absent)
+T76;hors_doc;EN;Who is the CEO of Boeing?;;;;;;oui;refus

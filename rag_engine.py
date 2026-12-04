@@ -392,6 +392,8 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
     )
 
     found = retrieve(question, selected_docs, top_k)
+    # Pages of every passage found (not only the cited ones): used by evaluation.py
+    retrieved_pages = [p["meta"].get("page_imprimee") for p in found["passages"]]
     if found["refuse"]:
         # No passage close enough, or unknown designation: refuse without calling the LLM (EX-05)
         if found.get("unknown"):
@@ -401,7 +403,8 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
                 f" ({', '.join(found['unknown'])} : absent des documents chargés.)"
             )
         return {"answer": empty_msg, "sources": [], "refused": True,
-                "best_similarity": found["best_similarity"], "language": language}
+                "best_similarity": found["best_similarity"], "language": language,
+                "retrieved_pages": retrieved_pages}
 
     context_blocks = []
     all_sources = []
@@ -472,6 +475,7 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
         "best_similarity": found["best_similarity"],
         "prompt_tokens": prompt_tokens,
         "language": language,
+        "retrieved_pages": retrieved_pages,
     }
 
 
