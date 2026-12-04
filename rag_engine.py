@@ -17,6 +17,32 @@ RRF_K = 60              # Reciprocal Rank Fusion constant (standard value)
 MIN_SIMILARITY = 0.45   # refusal threshold on the best cosine similarity: calibrate it!
 
 
+# % partie 1b : langue de la question (EX-07)
+FR_HINTS = set("""
+le la les un une des du de au aux et ou est sont quel quelle quels quelles qui que quoi
+combien comment pourquoi pour par sur dans avec ce cette ces il elle je nous vous on
+moteur avion aile train roue pression masse poids carburant envergure longueur porte piste
+""".split())
+EN_HINTS = set("""
+the a an of to in on at for by with and or is are was what which who how why many much
+does do this that these it engine aircraft airplane wing gear wheel pressure weight fuel
+span length door runway radius clearance turning takeoff landing capacity seats
+""".split())
+
+
+def detect_language(question: str, default: str = "FR") -> str:
+    """'FR' or 'EN' from the words of the question; `default` (UI choice) when unsure."""
+    words = re.findall(r"[a-zàâçéèêëîïôûùüÿœ']+", question.lower())
+    words = [w.split("'")[-1] for w in words]  # "l'envergure" -> "envergure"
+    fr = sum(w in FR_HINTS for w in words) + 2 * bool(re.search(r"[àâçéèêëîïôûùüœ]", question.lower()))
+    en = sum(w in EN_HINTS for w in words)
+    if fr > en:
+        return "FR"
+    if en > fr:
+        return "EN"
+    return default
+
+
 # % partie 2 : prompt systeme strict et factuel
 NOT_FOUND = "NOT_FOUND"  # exact word the LLM must answer when the sources do not contain the answer
 
@@ -32,7 +58,8 @@ Rules:
 4. NEVER infer, estimate, convert, or invent numerical values. Copy numbers exactly as written in the sources, with their units.
 5. If a relevant source is marked [FIGURE], say that the value must be read on that figure, give its page, and cite it. Do not guess the value.
 6. If the sources do not contain the answer, reply only with the word {NOT_FOUND}.
-7. Be direct and concise."""
+7. Answer in English, even if the sources are in French. Keep technical terms and values as written.
+8. Be direct and concise."""
 
     return f"""Tu es un assistant technique aéronautique strictement factuel.
 Le CONTEXTE contient des sources numérotées [S1], [S2], ...
@@ -43,7 +70,8 @@ Règles :
 4. N'invente, n'estime, ne convertis et ne déduis JAMAIS de valeur numérique. Recopie les chiffres exactement comme dans les sources, avec leurs unités.
 5. Si une source utile est marquée [FIGURE], dis que la valeur se lit sur cette figure, donne sa page et cite-la. Ne devine pas la valeur.
 6. Si les sources ne contiennent pas la réponse, réponds uniquement par le mot {NOT_FOUND}.
-7. Sois concis et direct."""
+7. Réponds en français, même si les sources sont en anglais. Garde les termes techniques et les valeurs tels qu'ils sont écrits.
+8. Sois concis et direct."""
 
 
 # % partie 3 : filtrage du bruit
@@ -92,7 +120,9 @@ _bm25_cache: dict = {"key": None}
 
 def get_bm25_index(collection, where_filter: dict, selected_docs: list[str]) -> dict:
     """Build the BM25 index once, rebuild only if the scope or the collection changes."""
-    key = (tuple(sorted(selected_docs)), collection.count())
+    # Passage ids contain the file hash: a new revision gives a new key, even with the same name
+    ids = collection.get(where=where_filter, include=[])["ids"]
+    key = (tuple(sorted(selected_docs)), hash(tuple(sorted(ids))))
     if _bm25_cache["key"] != key:
         data = collection.get(where=where_filter, include=["documents", "metadatas"])
         rows = [
@@ -243,6 +273,8 @@ def unsupported_numbers(answer: str, source_texts: list[str], question: str) -> 
 
 # % partie 8 : requete rag et generation de la reponse
 def query_rag_system(question: str, selected_docs: list[str], language: str = "FR", top_k: int = TOP_K) -> dict:
+    # Answer in the language of the question; the UI language is only the fallback
+    language = detect_language(question, default=language)
     empty_msg = (
         "This information is not present in the loaded documentation."
         if language == "EN" else
@@ -253,7 +285,7 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
     if found["refuse"]:
         # No passage close enough: refuse without calling the LLM (EX-05)
         return {"answer": empty_msg, "sources": [], "refused": True,
-                "best_similarity": found["best_similarity"]}
+                "best_similarity": found["best_similarity"], "language": language}
 
     context_blocks = []
     all_sources = []
@@ -322,6 +354,7 @@ def query_rag_system(question: str, selected_docs: list[str], language: str = "F
     return check_answer(raw_answer, all_sources, question, language, empty_msg) | {
         "best_similarity": found["best_similarity"],
         "prompt_tokens": prompt_tokens,
+        "language": language,
     }
 
 

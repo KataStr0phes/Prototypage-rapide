@@ -273,23 +273,28 @@ with st.sidebar:
 
         with st.spinner(t["indexing_spinner"]):
             save_uploaded_files(uploaded_files, st.session_state.session_dir)
-            new_docs = process_and_index_pdfs(
+            index_report = []
+            process_and_index_pdfs(
                 uploaded_files,
                 st.session_state.session_dir,
                 progress_callback=on_page_progress,
+                report=index_report,
             )
-            for doc in new_docs:
-                if doc not in st.session_state.indexed_docs:
-                    st.session_state.indexed_docs.append(doc)
+            # Reload from ChromaDB: a replaced revision may have removed an old file name
+            st.session_state.indexed_docs = load_persisted_docs()
         progress_placeholder.empty()
         elapsed = time.time() - start_time
         st.session_state.uploader_key += 1
         st.session_state.last_index_msg = t["index_success"].format(elapsed)
+        st.session_state.last_index_report = index_report
         st.rerun()
 
     if st.session_state.last_index_msg:
         st.success(st.session_state.last_index_msg)
         st.session_state.last_index_msg = None
+    for line in st.session_state.get("last_index_report", []):
+        st.info(line)
+    st.session_state.last_index_report = []
 
     st.divider()
 
@@ -490,7 +495,7 @@ if user_query:
         elapsed_q = time.time() - start_q
         st.session_state.last_latency = f"{elapsed_q:.2f}s"
 
-        metrics_str = t["metrics"].format(elapsed_q, len(selected_docs))
+        metrics_str = t["metrics"].format(elapsed_q, len(selected_docs)) + f"  •  🌐 {res.get('language', language)}"
         st.session_state.chat_history.append({
             "role": "assistant",
             "question": user_query,

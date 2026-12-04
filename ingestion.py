@@ -3,6 +3,7 @@ import re
 import json
 import shutil
 import hashlib
+from collections import Counter
 import requests
 import pymupdf
 import pymupdf4llm
@@ -209,6 +210,59 @@ def document_revision(doc: pymupdf.Document) -> str:
     return ""
 
 
+# % partie 1d : identite du document et comparaison des revisions
+# Document number: letters + digits + dash, e.g. "D6-58329-2" (a page number like "2-3" has no letter)
+DOC_TOKEN_RE = re.compile(r"^(?=.*[A-Z])(?=.*\d)[A-Z0-9]+(?:-[A-Z0-9]+)+$")
+
+
+def identify_document(doc: pymupdf.Document, doc_name: str) -> tuple[str, str]:
+    """Return (doc_id, revision) of the whole document.
+
+    doc_id = token repeated in the header/footer of most pages (the document number),
+    otherwise the file name. revision = most frequent footer revision, otherwise the cover one.
+    """
+    step = max(1, len(doc) // 30)
+    sample = range(0, len(doc), step)
+    id_counts, rev_counts = Counter(), Counter()
+    for i in sample:
+        m = read_page_margins(doc[i])
+        tokens = (m["header"] + " " + m["footer"]).split()
+        id_counts.update({t for t in tokens if DOC_TOKEN_RE.match(t)})
+        if m["revision"]:
+            rev_counts[m["revision"]] += 1
+
+    doc_id = ""
+    if id_counts:
+        token, count = id_counts.most_common(1)[0]
+        if count >= 0.6 * len(sample):
+            doc_id = token
+    if not doc_id:
+        doc_id = os.path.splitext(doc_name)[0]
+
+    revision = rev_counts.most_common(1)[0][0] if rev_counts else document_revision(doc)
+    return doc_id, revision
+
+
+def revision_key(rev: str) -> tuple:
+    """Sortable key: '9' < '10' (numbers), 'G' < 'H' < 'AA' (letters)."""
+    rev = (rev or "").strip().upper()
+    if rev.isdigit():
+        return (0, int(rev), "")
+    return (1, len(rev), rev)
+
+
+def remove_document(collection, doc_id: str) -> None:
+    """Delete every passage and extracted image of a document."""
+    old = collection.get(where={"doc_id": doc_id}, include=["metadatas"])
+    for prefix in {m["doc_hash"][:8] for m in old["metadatas"] if m.get("doc_hash")}:
+        if os.path.isdir(IMAGES_DIR):
+            for f in os.listdir(IMAGES_DIR):
+                if f.startswith(prefix + "_"):
+                    os.remove(os.path.join(IMAGES_DIR, f))
+    if old["ids"]:
+        collection.delete(ids=old["ids"])
+
+
 # % partie 2 : embeddings et extraction d'images
 def get_embeddings_batch(texts: list[str]) -> list[list[float]]:
     resp = requests.post(
@@ -262,7 +316,12 @@ def reset_chromadb():
 
 
 # % partie 3 : indexation incrementale sans re-traiter l'existant
-def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=None) -> list[str]:
+def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=None,
+                           report: list[str] | None = None) -> list[str]:
+    """Index new PDFs. A new revision of an indexed document replaces the old one (EX-09).
+    Messages for the user are appended to `report` when it is given."""
+    if report is None:
+        report = []
     client = chromadb.PersistentClient(path=CHROMA_PATH)
     collection = client.get_or_create_collection(
         name=COLLECTION_NAME,
@@ -289,12 +348,28 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
             indexed_names.append(doc_name)
             continue
 
+        with pymupdf.open(pdf_path) as doc:
+            doc_id, doc_rev = identify_document(doc, doc_name)
+
+        # Same document already indexed? Keep only the most recent revision (EX-09)
+        previous = collection.get(where={"doc_id": doc_id}, include=["metadatas"])["metadatas"]
+        old_revs = sorted({m.get("doc_revision", "") for m in previous}, key=revision_key)
+        if old_revs:
+            newest_old = old_revs[-1]
+            if revision_key(newest_old) > revision_key(doc_rev):
+                report.append(
+                    f"{doc_name}: REV {doc_rev} is older than the indexed REV {newest_old} "
+                    f"of {doc_id}. Not indexed."
+                )
+                continue
+            remove_document(collection, doc_id)
+            report.append(f"{doc_id}: REV {', '.join(old_revs)} replaced by REV {doc_rev} ({doc_name}).")
+
         doc_prefix = doc_hash[:8]
         md_pages = pymupdf4llm.to_markdown(pdf_path, page_chunks=True)
         total_pages = len(md_pages)
 
         with pymupdf.open(pdf_path) as doc:
-            doc_rev = document_revision(doc)
             current_section = ""  # last heading seen, carried over from page to page
 
             for page_num, page_data in enumerate(md_pages, start=1):
@@ -342,6 +417,8 @@ def process_and_index_pdfs(uploaded_files, session_dir: str, progress_callback=N
                 metadatas = [
                     {
                         "source": doc_name,
+                        "doc_id": doc_id,
+                        "doc_revision": doc_rev,
                         "doc_hash": doc_hash,
                         "page": int(page_num),
                         "page_imprimee": printed,
