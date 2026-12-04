@@ -1,0 +1,7 @@
+streamlit
+requests
+pymupdf
+pymupdf4llm
+chromadb
+langchain-text-splitters
+rank-bm25

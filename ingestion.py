@@ -274,13 +274,18 @@ VLM_PROMPT = """You are transcribing one page of an aircraft technical manual fo
 Page title: {title}
 
 Transcribe ONLY what is written on the image. Do not compute, convert or guess anything.
-1. Dimensioned drawing: list every dimension as "- <what it measures>: <value exactly as written>",
-   e.g. "- Wing span: 212 FT 7 IN (64.80 M)". Say what a dimension measures only when the drawing
-   makes it clear (dimension line ends, labels); otherwise write "- Unlabelled dimension: <value>".
+1. Dimensioned drawing: for EVERY dimension value printed on the drawing, write one line:
+   "- <view>, from <start point> to <end point>: <value exactly as written>"
+   Example: "- Front view, from left wingtip to right wingtip: 212 FT 7 IN (64.80 M)".
+   <view> is top view, side view, front view or rear view.
+   Describe the start and end points only by the parts of the airplane that the dimension line touches.
+   NEVER use words such as span, length, height, width or track unless they are printed on the drawing.
+   If you cannot see where a dimension line ends, write "- <view>, ends unclear: <value>".
+   Before answering, check that every value printed on the drawing is in your list, once.
 2. Chart with curves: give the title, the axis names and units, the legend entries and the notes
    written on it. Do NOT read values from the curves.
 3. Table: transcribe it as a markdown table.
-4. Copy every other label and note.
+4. Copy every other text label and note. Ignore the graphic scale bar. Do not write empty items.
 Answer in English, as a short markdown list, without introduction."""
 
 
@@ -318,8 +323,14 @@ def describe_figure(page: pymupdf.Page, title: str) -> str:
     return resp.json()["message"]["content"].strip()
 
 
+def vlm_cache_path(doc_hash: str) -> str:
+    """One cache file per document AND per prompt/model/dpi: changing the prompt redoes the figures."""
+    settings = hashlib.md5(f"{VLM_MODEL}|{VLM_DPI}|{VLM_PROMPT}".encode()).hexdigest()[:8]
+    return os.path.join(VLM_CACHE_DIR, f"{doc_hash}_{settings}.json")
+
+
 def load_vlm_cache(doc_hash: str) -> dict:
-    path = os.path.join(VLM_CACHE_DIR, f"{doc_hash}.json")
+    path = vlm_cache_path(doc_hash)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -328,7 +339,7 @@ def load_vlm_cache(doc_hash: str) -> dict:
 
 def save_vlm_cache(doc_hash: str, cache: dict) -> None:
     os.makedirs(VLM_CACHE_DIR, exist_ok=True)
-    with open(os.path.join(VLM_CACHE_DIR, f"{doc_hash}.json"), "w", encoding="utf-8") as f:
+    with open(vlm_cache_path(doc_hash), "w", encoding="utf-8") as f:
         json.dump(cache, f, ensure_ascii=False, indent=1)
 
 
