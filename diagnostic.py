@@ -47,3 +47,32 @@ if best >= threshold:
     res = r.query_rag_system(question, docs, "FR")
     print(f"\n=== Final answer shown:\n{res['answer']}")
     print(f"prompt_tokens={res.get('prompt_tokens')}")
+
+# 4. Where is the expected page in each search, taken separately?
+if expected_page:
+    import math
+    target = col.get(where={"page_imprimee": expected_page}, include=["embeddings"])
+    target_ids = set(target["ids"])
+    all_data = col.get(include=["embeddings", "metadatas"])
+    queries = [question] + ([found["translation"]] if found.get("translation") else [])
+
+    def cosine(a, b):
+        return sum(x * y for x, y in zip(a, b)) / (math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b)))
+
+    print(f"\n=== Page {expected_page} in each search ({len(all_data['ids'])} passages in total)")
+    for q in queries:
+        q_emb = r.get_embedding(q)
+        sims = sorted(((cosine(q_emb, e), i) for i, e in zip(all_data["ids"], all_data["embeddings"])), reverse=True)
+        for rank, (s, i) in enumerate(sims, start=1):
+            if i in target_ids:
+                print(f"  meaning, '{q[:45]}': rank {rank}, similarity {s:.3f} (best: {sims[0][0]:.3f})")
+    index = r._bm25_cache
+    words = " ".join(queries)
+    scores = index["bm25"].get_scores(r.tokenize(words))
+    order = sorted(range(len(scores)), key=lambda k: scores[k], reverse=True)
+    print(f"  words, tokens {r.tokenize(words)}")
+    for rank, k in enumerate(order, start=1):
+        if index["ids"][k] in target_ids:
+            print(f"  words: rank {rank}, score {scores[k]:.2f} (best: {scores[order[0]]:.2f}, page {index['metas'][order[0]].get('page_imprimee')})")
+    for rank, k in enumerate(order[:5], start=1):
+        print(f"    words top {rank}: page {index['metas'][k].get('page_imprimee')}  score {scores[k]:.2f}")
