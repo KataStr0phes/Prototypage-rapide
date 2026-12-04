@@ -1,5 +1,6 @@
 # Runs the test set through the whole chain and measures EX-11 to EX-14.
 # Usage: py -3.13 evaluation.py                      (all questions)
+#        py -3.13 evaluation.py --llm qwen2.5:7b     (another LLM, same questions)
 #        py -3.13 evaluation.py --limit 10           (first 10 questions, quick check)
 #        py -3.13 evaluation.py --types tableau,figure
 # Results: tests_validation/resultats/evaluation_<date>.csv (one line per question,
@@ -59,7 +60,10 @@ def main():
     parser.add_argument("--jeu", default=os.path.join("tests_validation", "jeu_de_test.csv"))
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--types", default="", help="e.g. tableau,figure,texte,hors_doc")
+    parser.add_argument("--llm", default="", help="Ollama model answering the questions, e.g. qwen2.5:7b")
     args = parser.parse_args()
+    if args.llm:
+        r.LLM_MODEL = args.llm  # compare LLMs without editing rag_engine.py
 
     with open(args.jeu, encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f, delimiter=";"))
